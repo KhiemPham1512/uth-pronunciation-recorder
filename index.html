@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pronunciation Recording - UTH</title>
+<style>
+  body{font-family:Arial,sans-serif;background:#f0ebf8;margin:0;padding:16px;color:#202124}
+  .card{max-width:640px;margin:0 auto;background:#fff;border-radius:8px;padding:24px;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+  h1{font-size:22px;margin:0 0 8px}
+  .small{color:#5f6368;font-size:14px;line-height:1.5}
+  label{display:block;margin:16px 0 6px;font-weight:bold}
+  input{width:100%;box-sizing:border-box;padding:10px;font-size:16px;border:1px solid #dadce0;border-radius:4px}
+  .words{background:#f8f9fa;border-radius:4px;padding:12px;margin-top:16px;font-size:15px;line-height:1.6}
+  button{font-size:16px;padding:10px 18px;margin:12px 8px 0 0;border:0;border-radius:4px;background:#673ab7;color:#fff;cursor:pointer}
+  button.red{background:#d93025}
+  button:disabled,button.red:disabled{background:#bdbdbd;cursor:not-allowed}
+  #status{margin-top:14px;font-size:15px}
+  #result{display:none;margin-top:16px;padding:12px;background:#e6f4ea;border-radius:4px;word-break:break-all}
+  .err{color:#d93025}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Pronunciation Test - Voice Recording</h1>
+  <div class="small">UTH survey: English final /s/, /z/, /t/. Enter your full name and student ID first, then record yourself reading the words and sentences below.</div>
+
+  <label for="name">1. Your full name *</label>
+  <input id="name" type="text" placeholder="e.g. Nguyen Van A" autocomplete="off">
+  <label for="sid">Student ID (MSSV) *</label>
+  <input id="sid" type="text" placeholder="e.g. 2151xxxxxx" autocomplete="off">
+
+  <div class="words">
+    <b>Words ending in /s/:</b> 1. bus, 2. face, 3. rice<br>
+    <b>Words ending in /z/:</b> 4. nose, 5. cheese, 6. rose<br>
+    <b>Words ending in /t/:</b> 7. cat, 8. seat, 9. boat<br>
+    <b>Optional sentences:</b><br>
+    1. The bus stops near my house.<br>
+    2. The rose is next to the vase.<br>
+    3. The cat is sitting on the seat.
+  </div>
+
+  <label>2. Record</label>
+  <button id="rec">Start recording</button>
+  <button id="stop" class="red" disabled>Stop</button>
+  <div id="status" class="small">Please enter your full name and student ID, then press Start recording.</div>
+  <audio id="player" controls style="display:none;width:100%;margin-top:12px"></audio>
+
+  <label>3. Submit</label>
+  <button id="send" disabled>Submit recording</button>
+
+  <div id="result">
+    <b>Done! Your recording was saved.</b><br>
+    Copy this link and paste it into the survey question "D. Submit your recording link":<br>
+    <span id="link"></span><br>
+    <button id="copy">Copy link</button>
+  </div>
+</div>
+
+<script>
+// Apps Script web app that receives the recording and saves it to Google Drive.
+var EXEC_URL = 'https://script.google.com/macros/s/AKfycbyNRVveoMl7jepL8_T0ONWdvt-kDo7XGwb1bQEbppMHgg5iwwfBQ2MuK9GisG9BdUc/exec';
+
+var recorder, chunks = [], blob = null, mime = '';
+var $ = function(id){ return document.getElementById(id); };
+
+function setStatus(msg, isErr){ $('status').textContent = msg; $('status').className = isErr ? 'small err' : 'small'; }
+function lockInputs(v){ $('name').disabled = v; $('sid').disabled = v; }
+
+$('rec').onclick = function(){
+  if (!$('name').value.trim()) { setStatus('Please enter your full name first.', true); $('name').focus(); return; }
+  if (!$('sid').value.trim()) { setStatus('Please enter your student ID (MSSV) first.', true); $('sid').focus(); return; }
+  if (!navigator.mediaDevices || !window.MediaRecorder) { setStatus('This browser cannot record audio. Please use Chrome, Edge or Safari 14.5+.', true); return; }
+  navigator.mediaDevices.getUserMedia({audio:true}).then(function(stream){
+    chunks = []; blob = null;
+    var opts = {};
+    ['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg'].some(function(t){
+      if (MediaRecorder.isTypeSupported(t)) { opts.mimeType = t; return true; } });
+    recorder = new MediaRecorder(stream, opts);
+    mime = recorder.mimeType || 'audio/webm';
+    recorder.ondataavailable = function(e){ if (e.data.size) chunks.push(e.data); };
+    recorder.onstop = function(){
+      stream.getTracks().forEach(function(t){ t.stop(); });
+      blob = new Blob(chunks, {type: mime});
+      $('player').src = URL.createObjectURL(blob); $('player').style.display = 'block';
+      $('send').disabled = false; $('rec').disabled = false; $('rec').textContent = 'Record again';
+      lockInputs(false);
+      setStatus('Recording finished. Listen to it, then press Submit (or Record again).');
+    };
+    recorder.start();
+    $('rec').disabled = true; $('stop').disabled = false; $('send').disabled = true; lockInputs(true);
+    setStatus('Recording... read the words now, then press Stop.');
+  }).catch(function(err){ setStatus('Microphone access was blocked: ' + err.message + '. Allow the microphone and try again.', true); });
+};
+
+$('stop').onclick = function(){
+  if (recorder && recorder.state === 'recording') recorder.stop();
+  $('stop').disabled = true;
+};
+
+$('send').onclick = function(){
+  var name = $('name').value.trim(), sid = $('sid').value.trim();
+  if (!name) { setStatus('Please enter your full name first.', true); return; }
+  if (!sid) { setStatus('Please enter your student ID (MSSV) first.', true); return; }
+  if (!blob) return;
+  $('send').disabled = true; $('rec').disabled = true; setStatus('Uploading, please wait...');
+  var reader = new FileReader();
+  reader.onloadend = function(){
+    var base64 = String(reader.result).split(',')[1];
+    // text/plain keeps this a "simple" request, so the browser sends no CORS preflight.
+    fetch(EXEC_URL, {
+      method: 'POST',
+      headers: {'Content-Type': 'text/plain;charset=utf-8'},
+      body: JSON.stringify({name: name, studentId: sid, mimeType: mime, data: base64})
+    }).then(function(r){ return r.json(); }).then(function(res){
+      if (!res.ok) throw new Error(res.error || 'Unknown error');
+      setStatus('Uploaded: ' + res.fileName);
+      $('link').textContent = res.url; $('result').style.display = 'block';
+    }).catch(function(err){
+      setStatus('Upload failed: ' + err.message + '. Please try again.', true);
+      $('send').disabled = false; $('rec').disabled = false;
+    });
+  };
+  reader.readAsDataURL(blob);
+};
+
+$('copy').onclick = function(){
+  var t = $('link').textContent;
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(
+    function(){ $('copy').textContent = 'Copied!'; },
+    function(){ var r = document.createRange(); r.selectNode($('link')); getSelection().removeAllRanges(); getSelection().addRange(r); });
+};
+</script>
+</body>
+</html>
